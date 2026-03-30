@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Snake Game - Pro Version</title>
+    <script src="https://cdn.jsdelivr.net/npm/nipplejs/dist/nipplejs.min.js"></script>
+    <style>
+        :root {
+            --bg-color: #f0f2f5;
+            --panel-color: #ffffff;
+            --primary-text: #2d3436;
+            --secondary-text: #636e72;
+            --danger-color: #ff7675;
+            --shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+            --content-width: 420px; 
+        }
+
+        body { 
+            display: flex; 
+            flex-direction: column;
+            align-items: center; 
+            justify-content: flex-start;
+            min-height: 100dvh; 
+            margin: 0; 
+            background: var(--bg-color); 
+            color: var(--primary-text); 
+            font-family: 'Segoe UI', system-ui, sans-serif; 
+            padding: 20px 0;
+            box-sizing: border-box;
+            touch-action: none;
+            overflow: hidden;
+        }
+
+        h1 { margin: 0 0 15px 0; font-weight: 700; font-size: 1.8rem; letter-spacing: -1px; }
+
+        .info-panel { 
+            display: flex; 
+            justify-content: space-around; 
+            width: 90vw;
+            max-width: var(--content-width);
+            margin-bottom: 20px; 
+            padding: 15px 0; 
+            background: var(--panel-color);
+            border-radius: 12px; 
+            box-shadow: var(--shadow);
+        }
+
+        .stat-box { text-align: center; flex: 1; } 
+        .stat-label { font-size: 0.75rem; color: var(--secondary-text); text-transform: uppercase; }
+        .stat-value { font-size: 1.6rem; font-weight: bold; }
+
+        #game-container { 
+            position: relative; 
+            width: 90vw;
+            max-width: var(--content-width);
+            aspect-ratio: 1 / 1; 
+            background: #ffffff;
+            box-shadow: var(--shadow);
+            overflow: hidden; 
+        }
+
+        /* 針對電腦版的圓角優化 */
+        @media (min-width: 768px) {
+            body { justify-content: center; padding: 20px; }
+            h1 { font-size: 2.2rem; }
+            #game-container { border-radius: 16px; }
+            .info-panel { border-radius: 16px; }
+        }
+
+        canvas { display: block; background: #fafafa; width: 100%; height: 100%; }
+
+        #overlay { 
+            position: absolute; 
+            top: 0; left: 0; width: 100%; height: 100%; 
+            background: rgba(255, 255, 255, 0.95); 
+            display: none; 
+            flex-direction: column; 
+            justify-content: center; 
+            align-items: center; 
+            backdrop-filter: blur(8px);
+            z-index: 10;
+        }
+
+        #overlay h2 { color: var(--danger-color); font-size: 2.5rem; margin: 0; }
+        #finalScore { color: var(--secondary-text); font-size: 1.1rem; margin: 15px 0 25px 0; }
+
+        button { 
+            background: #2d3436; 
+            color: white; border: none;
+            padding: 14px 35px; font-size: 1.1rem; font-weight: 600;
+            border-radius: 30px; cursor: pointer; transition: 0.2s;
+        }
+
+        button:hover { background: #000; transform: translateY(-2px); }
+
+        /* 搖桿容器：預設隱藏 */
+        #joystick-container {
+            position: fixed; 
+            bottom: 40px; right: 40px;
+            width: 120px; height: 120px;
+            z-index: 100;
+            display: none; 
+        }
+    </style>
+</head>
+<body>
+    <h1>🐍 Snake Game</h1>
+
+    <div class="info-panel">
+        <div class="stat-box">
+            <div class="stat-label">Score</div>
+            <div id="score" class="stat-value">0</div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-label">Best</div>
+            <div id="highScore" class="stat-value">0</div>
+        </div>
+    </div>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="400" height="400"></canvas>
+        <div id="overlay">
+            <h2>Game Over</h2>
+            <p id="finalScore">Your Score: 0</p>
+            <button onclick="resetGame()">Try Again</button>
+        </div>
+    </div>
+
+    <div id="joystick-container"></div>
+
+    <script>
+        // --- 1. 初始化與偵測設備 ---
+        const isTouchDevice = () => {
+            return (('ontouchstart' in window) || (navigator.maxTouchPoints > 0));
+        };
+
+        if (isTouchDevice()) {
+            document.getElementById('joystick-container').style.display = 'block';
+        }
+
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const scoreEl = document.getElementById("score");
+        const highScoreEl = document.getElementById("highScore");
+        const overlay = document.getElementById("overlay");
+        const finalScoreEl = document.getElementById("finalScore");
+
+        const grid = 20;
+        let count = 0;
+        let score = 0;
+        let highScore = localStorage.getItem("snakeHighScore") || 0;
+        highScoreEl.innerText = highScore;
+
+        let snake = { x: 160, y: 160, dx: grid, dy: 0, cells: [], maxCells: 4 };
+        let apple = { x: 320, y: 320 };
+        let gameActive = true;
+        let inputQueue = []; 
+
+        function getRandomInt(min, max) { return Math.floor(Math.random() * (max - min)) + min; }
+
+        function resetGame() {
+            score = 0;
+            scoreEl.innerText = score;
+            snake = { x: 160, y: 160, dx: grid, dy: 0, cells: [], maxCells: 4 };
+            apple = { x: getRandomInt(0, 19) * grid, y: getRandomInt(0, 19) * grid };
+            inputQueue = [];
+            overlay.style.display = "none";
+            if (!gameActive) {
+                gameActive = true;
+                requestAnimationFrame(loop);
+            }
+        }
+
+        function gameOver() {
+            gameActive = false;
+            overlay.style.display = "flex";
+            finalScoreEl.innerText = "You scored " + score + " points!";
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem("snakeHighScore", highScore);
+                highScoreEl.innerText = highScore;
+            }
+        }
+
+        function loop() {
+            if (!gameActive) return;
+            requestAnimationFrame(loop);
+
+            if (++count < 6) return; 
+            count = 0;
+            ctx.clearRect(0,0,canvas.width,canvas.height);
+
+            if (inputQueue.length > 0) {
+                const nextDir = inputQueue.shift();
+                snake.dx = nextDir.dx;
+                snake.dy = nextDir.dy;
+            }
+
+            snake.x += snake.dx;
+            snake.y += snake.dy;
+
+            if (snake.x < 0 || snake.x >= canvas.width || snake.y < 0 || snake.y >= canvas.height) {
+                gameOver();
+            }
+
+            snake.cells.unshift({x: snake.x, y: snake.y});
+            if (snake.cells.length > snake.maxCells) snake.cells.pop();
+
+            ctx.fillStyle = '#ff7675';
+            ctx.beginPath();
+            ctx.arc(apple.x + grid/2, apple.y + grid/2, grid/2 - 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            snake.cells.forEach(function(cell, index) {
+                ctx.fillStyle = index === 0 ? '#00b894' : '#55efc4';
+                ctx.fillRect(cell.x + 1, cell.y + 1, grid - 2, grid - 2);
+
+                if (cell.x === apple.x && cell.y === apple.y) {
+                    snake.maxCells++;
+                    score += 10;
+                    scoreEl.innerText = score;
+                    apple.x = getRandomInt(0, 19) * grid;
+                    apple.y = getRandomInt(0, 19) * grid;
+                }
+
+                for (let i = index + 1; i < snake.cells.length; i++) {
+                    if (cell.x === snake.cells[i].x && cell.y === snake.cells[i].y) {
+                        gameOver();
+                    }
+                }
+            });
+        }
+
+        // --- 2. 控制邏輯 ---
+        const handleDirectionChange = (dir) => {
+            const lastInput = inputQueue.length > 0 ? inputQueue[inputQueue.length - 1] : snake;
+            if (dir === 'left' && lastInput.dx === 0) inputQueue.push({ dx: -grid, dy: 0 });
+            else if (dir === 'up' && lastInput.dy === 0) inputQueue.push({ dx: 0, dy: -grid });
+            else if (dir === 'right' && lastInput.dx === 0) inputQueue.push({ dx: grid, dy: 0 });
+            else if (dir === 'down' && lastInput.dy === 0) inputQueue.push({ dx: 0, dy: grid });
+            if (inputQueue.length > 2) inputQueue.shift();
+        };
+
+        // 鍵盤監聽
+        document.addEventListener('keydown', function(e) {
+            const keys = { 37: 'left', 38: 'up', 39: 'right', 40: 'down' };
+            if (keys[e.which]) handleDirectionChange(keys[e.which]);
+        });
+
+        // 搖桿初始化
+        const joystickManager = nipplejs.create({
+            zone: document.getElementById('joystick-container'),
+            mode: 'static',
+            position: { left: '50%', top: '50%' },
+            color: '#dfe6e9',
+            size: 100,
+            restOpacity: 0.5
+        });
+
+        joystickManager.on('move', function (evt, data) {
+            if (gameActive && data.direction) {
+                handleDirectionChange(data.direction.angle);
+            }
+        });
+
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>
